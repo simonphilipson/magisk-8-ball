@@ -25,7 +25,7 @@ const answers = [
 
 const experience = document.querySelector(".experience");
 const ball = document.querySelector("#ball");
-const shakeButton = document.querySelector("#shake-button");
+const gestureHint = document.querySelector("#gesture-hint");
 const answerText = document.querySelector("#answer-text");
 const announcement = document.querySelector("#announcement");
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -43,14 +43,33 @@ let isRevealing = false;
 let lastAnswer = "";
 let motionListening = false;
 let lastMotion = null;
-let lastMotionTrigger = 0;
+let lastMotionTrigger = -Infinity;
 let motionPermissionRequested = false;
 let drag = null;
 let gesture = null;
 let lastPointerActivity = -Infinity;
+const motionSupported = "DeviceMotionEvent" in window;
+const motionNeedsPermission = motionSupported && typeof DeviceMotionEvent.requestPermission === "function";
 
 const GESTURE_GAP = 850;
 const GESTURE_WINDOW = 2800;
+
+function updateGestureHint(state = "initial") {
+  if (!gestureHint) return;
+  if (state === "enabled") {
+    gestureHint.textContent = "Phone motion enabled · shake to ask again";
+  } else if (state === "unavailable") {
+    gestureHint.textContent = "Motion unavailable · drag back and forth to shake";
+  } else if (motionNeedsPermission) {
+    gestureHint.textContent = "Tap the ball to enable phone motion, then shake";
+  } else if (motionSupported) {
+    gestureHint.textContent = "Shake your phone · drag back and forth to shake";
+  } else {
+    gestureHint.textContent = "Drag the ball back and forth to shake";
+  }
+}
+
+updateGestureHint();
 
 function startGesture(now) {
   if (gesture && now - gesture.lastInput <= GESTURE_GAP && now - gesture.started <= GESTURE_WINDOW) return;
@@ -119,7 +138,6 @@ function revealAnswer(manual = false) {
   lastMotion = null;
   lastMotionTrigger = performance.now();
   const answer = chooseAnswer();
-  shakeButton.disabled = true;
   ball.classList.remove("dragging");
   orb?.release();
   ball.style.removeProperty("--drag-x");
@@ -146,7 +164,6 @@ function revealAnswer(manual = false) {
   schedule(() => {
     experience.dataset.phase = "ready";
     announcement.textContent = `The Magic 8 Ball says: ${answer}.`;
-    shakeButton.disabled = false;
     isRevealing = false;
   }, manual ? 2600 : 3120, 350);
 }
@@ -157,14 +174,21 @@ function shake() {
 
 function onDeviceMotion(event) {
   if (isRevealing) return;
-  const vector = event.accelerationIncludingGravity || event.acceleration;
-  if (!vector || [vector.x, vector.y, vector.z].every(value => value == null)) return;
+  const withGravity = event.accelerationIncludingGravity;
+  const hasGravityVector = withGravity && [withGravity.x, withGravity.y, withGravity.z].some(value => value != null);
+  const vector = hasGravityVector ? withGravity : event.acceleration;
+  const hasAcceleration = vector && [vector.x, vector.y, vector.z].some(value => value != null);
+  const rotation = event.rotationRate;
+  const angularSpeed = rotation
+    ? Math.hypot(rotation.alpha || 0, rotation.beta || 0, rotation.gamma || 0)
+    : 0;
+  if (!hasAcceleration && !rotation) return;
 
-  const current = {
+  const current = hasAcceleration ? {
     x: vector.x || 0,
     y: vector.y || 0,
     z: vector.z || 0,
-  };
+  } : null;
 
   const now = performance.now();
   if (drag || now - lastPointerActivity < 750) {
@@ -172,17 +196,20 @@ function onDeviceMotion(event) {
     return;
   }
 
-  if (lastMotion) {
-    const delta = Math.hypot(
+  let accelerationDelta = 0;
+  if (current && lastMotion) {
+    accelerationDelta = Math.hypot(
       current.x - lastMotion.x,
       current.y - lastMotion.y,
       current.z - lastMotion.z,
     );
-    if (delta > 15 && now - lastMotionTrigger > 3000) {
-      lastMotionTrigger = now;
-      shake();
-    }
   }
+
+  if ((accelerationDelta > 15 || angularSpeed > 220) && now - lastMotionTrigger > 3000) {
+    lastMotionTrigger = now;
+    shake();
+  }
+
   lastMotion = current;
 }
 
@@ -204,15 +231,18 @@ function requestMotionIfNeeded() {
   // iOS requires this request directly inside a user gesture.
   DeviceMotionEvent.requestPermission()
     .then(permission => {
-      if (permission === "granted") listenForMotion();
+      if (permission === "granted") {
+        listenForMotion();
+        updateGestureHint("enabled");
+      } else {
+        updateGestureHint("unavailable");
+      }
     })
-    .catch(() => { motionPermissionRequested = false; });
+    .catch(() => {
+      motionPermissionRequested = false;
+      updateGestureHint("unavailable");
+    });
 }
-
-shakeButton.addEventListener("click", () => {
-  requestMotionIfNeeded();
-  shake();
-});
 
 ball.addEventListener("keydown", event => {
   if (event.key === "Enter" || event.key === " ") {
@@ -224,6 +254,7 @@ ball.addEventListener("keydown", event => {
 
 ball.addEventListener("pointerdown", event => {
   if (isRevealing || drag || !event.isPrimary || event.button !== 0) return;
+  requestMotionIfNeeded();
   const now = performance.now();
   startGesture(now);
   lastPointerActivity = now;
@@ -280,6 +311,6 @@ ball.addEventListener("pointerup", endDrag);
 ball.addEventListener("pointercancel", endDrag);
 ball.addEventListener("lostpointercapture", endDrag);
 
-if ("DeviceMotionEvent" in window && typeof DeviceMotionEvent.requestPermission !== "function") {
+if (motionSupported && !motionNeedsPermission) {
   listenForMotion();
 }
