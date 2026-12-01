@@ -25,7 +25,6 @@ const answers = [
 
 const experience = document.querySelector(".experience");
 const ball = document.querySelector("#ball");
-const gestureHint = document.querySelector("#gesture-hint");
 const motionDialog = document.querySelector("#motion-dialog");
 const motionDialogOk = document.querySelector("#motion-dialog-ok");
 const answerText = document.querySelector("#answer-text");
@@ -58,28 +57,15 @@ const motionNeedsPermission = motionSecureContext && motionSupported &&
 const GESTURE_GAP = 850;
 const GESTURE_WINDOW = 2800;
 
-function updateGestureHint(state = "initial") {
-  if (!gestureHint) return;
-  if (state === "enabled") {
-    gestureHint.textContent = "Rörelsesensorer aktiverade · skaka för ett nytt svar";
-  } else if (state === "insecure") {
-    gestureHint.textContent = "Rörelsesensorer kräver HTTPS · dra bollen för att skaka";
-  } else if (state === "denied") {
-    gestureHint.textContent = "Rörelseåtkomst nekades · tillåt den i Safari-inställningarna eller dra bollen";
-  } else if (state === "unavailable") {
-    gestureHint.textContent = "Rörelsesensorer saknas · dra bollen fram och tillbaka för att skaka";
-  } else if (!motionSecureContext) {
-    gestureHint.textContent = "Rörelsesensorer kräver HTTPS · dra bollen för att skaka";
-  } else if (!motionSupported) {
-    gestureHint.textContent = "Dra bollen fram och tillbaka för att skaka";
-  } else if (motionNeedsPermission) {
-    gestureHint.textContent = "Tryck på bollen för att tillåta rörelsesensorer";
-  } else {
-    gestureHint.textContent = "Skaka telefonen · dra bollen fram och tillbaka för att skaka";
-  }
+function announceMotionStatus(state) {
+  const messages = {
+    enabled: "Rörelsesensorer aktiverade. Skaka för ett nytt svar.",
+    insecure: "Rörelsesensorer kräver HTTPS. Dra bollen fram och tillbaka för att skaka.",
+    denied: "Rörelseåtkomst nekades. Dra bollen fram och tillbaka för att skaka.",
+    unavailable: "Rörelsesensorer saknas. Dra bollen fram och tillbaka för att skaka.",
+  };
+  if (messages[state]) announcement.textContent = messages[state];
 }
-
-updateGestureHint();
 
 function startGesture(now) {
   if (gesture && now - gesture.lastInput <= GESTURE_GAP && now - gesture.started <= GESTURE_WINDOW) return;
@@ -231,16 +217,16 @@ function listenForMotion() {
 
 function requestMotionIfNeeded() {
   if (!motionSecureContext) {
-    updateGestureHint("insecure");
+    announceMotionStatus("insecure");
     return;
   }
   if (!motionSupported) {
-    updateGestureHint("unavailable");
+    announceMotionStatus("unavailable");
     return;
   }
   if (!motionNeedsPermission) {
     listenForMotion();
-    updateGestureHint("enabled");
+    announceMotionStatus("enabled");
     return;
   }
   if (motionPermissionRequested) return;
@@ -251,14 +237,14 @@ function requestMotionIfNeeded() {
     .then(permission => {
       if (permission === "granted") {
         listenForMotion();
-        updateGestureHint("enabled");
+        announceMotionStatus("enabled");
       } else {
-        updateGestureHint("denied");
+        announceMotionStatus("denied");
       }
     })
     .catch(() => {
       motionPermissionRequested = false;
-      updateGestureHint("denied");
+      announceMotionStatus("denied");
     });
 }
 
