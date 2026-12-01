@@ -32,38 +32,66 @@ function makeFaceTexture(label) {
   function write(answer) {
     context.clearRect(0, 0, 384, 384);
     const words = answer.toLocaleUpperCase("sv-SE").split(/\s+/);
-    const triangle = { left: 36, right: 348, top: 28, bottom: 354 };
+    const triangle = { left: 24, right: 360, top: 22, bottom: 366 };
     const baseWidth = triangle.right - triangle.left;
-    const widthAt = y => Math.max(0, baseWidth * (triangle.bottom - y) / (triangle.bottom - triangle.top) - 18);
+    const widthAt = y => Math.max(0, baseWidth * (triangle.bottom - y) / (triangle.bottom - triangle.top) - 14);
     let layout = null;
 
-    for (let fontSize = answer.length > 22 ? 32 : 36; fontSize >= 18; fontSize -= 1) {
+    for (let fontSize = 64; fontSize >= 30 && !layout; fontSize -= 1) {
       context.font = `700 ${fontSize}px Arial, sans-serif`;
-      const lines = [];
-      for (const word of words) {
-        const current = lines[lines.length - 1];
-        const candidate = current ? `${current} ${word}` : word;
-        if (current && context.measureText(candidate).width > 210) lines.push(word);
-        else if (current) lines[lines.length - 1] = candidate;
-        else lines.push(word);
+      let bestAtSize = null;
+
+      for (let lineCount = 1; lineCount <= Math.min(4, words.length); lineCount += 1) {
+        const lineHeight = fontSize * 1.08;
+        const firstLine = triangle.top + 100;
+        const rowWidths = Array.from({ length: lineCount }, (_, index) => widthAt(firstLine + index * lineHeight) - 4);
+        let bestLines = null;
+        let bestScore = -Infinity;
+
+        function fitLines(wordIndex, lineIndex, lines, usedWidths) {
+          const wordsLeft = words.length - wordIndex;
+          const rowsLeft = lineCount - lineIndex;
+          if (wordsLeft < rowsLeft) return;
+
+          if (lineIndex === lineCount - 1) {
+            const line = words.slice(wordIndex).join(" ");
+            const width = context.measureText(line).width;
+            const available = rowWidths[lineIndex];
+            if (width > available) return;
+            const finalLines = [...lines, line];
+            const widths = [...usedWidths, width];
+            const fill = widths.reduce((total, item, index) => total + item / rowWidths[index], 0);
+            const score = fill - (lineCount - 1) * .17 - Math.abs(lineCount - 2) * .025;
+            if (score > bestScore) {
+              bestScore = score;
+              bestLines = finalLines;
+            }
+            return;
+          }
+
+          const lastEnd = words.length - (rowsLeft - 1);
+          for (let end = wordIndex + 1; end <= lastEnd; end += 1) {
+            const line = words.slice(wordIndex, end).join(" ");
+            const width = context.measureText(line).width;
+            if (width > rowWidths[lineIndex]) break;
+            fitLines(end, lineIndex + 1, [...lines, line], [...usedWidths, width]);
+          }
+        }
+
+        fitLines(0, 0, [], []);
+        if (bestLines && bestScore > (bestAtSize?.score ?? -Infinity)) {
+          bestAtSize = { fontSize, lines: bestLines, lineHeight, firstLine, score: bestScore };
+        }
       }
-      const lineHeight = fontSize * 1.08;
-      const firstLine = 192 - (lines.length - 1) * lineHeight / 2;
-      const fits = lines.length <= 5 && lines.every((line, index) => {
-        const y = firstLine + index * lineHeight;
-        return context.measureText(line).width <= widthAt(y);
-      });
-      if (fits) {
-        layout = { fontSize, lines, lineHeight, firstLine };
-        break;
-      }
+
+      layout = bestAtSize;
     }
 
     const { fontSize, lines, lineHeight, firstLine } = layout || {
-      fontSize: 18,
+      fontSize: 30,
       lines: [answer.toLocaleUpperCase("sv-SE")],
-      lineHeight: 20,
-      firstLine: 192,
+      lineHeight: 32,
+      firstLine: triangle.top + 100,
     };
     context.save();
     context.beginPath();
@@ -77,7 +105,7 @@ function makeFaceTexture(label) {
     context.textBaseline = "middle";
     context.fillStyle = "#f5f7ff";
     context.shadowColor = "rgba(178, 208, 255, .95)";
-    context.shadowBlur = 8;
+    context.shadowBlur = 7;
     lines.forEach((line, index) => {
       const y = firstLine + index * lineHeight;
       context.fillText(line, 192, y, widthAt(y));

@@ -1,31 +1,33 @@
 import { createOrb3D } from "./orb3d.js";
 
 const answers = [
-  "Det är säkert",
-  "Det är definitivt så",
-  "Utan tvekan",
-  "Ja, definitivt",
-  "Du kan lita på det",
-  "Som jag ser det: ja",
-  "Mest troligt",
-  "Utsikterna är goda",
-  "Ja",
-  "Tecknen pekar på ja",
-  "Svaret är oklart, försök igen",
-  "Fråga igen senare",
-  "Bäst att inte säga det nu",
-  "Kan inte förutsäga det nu",
-  "Koncentrera dig och fråga igen",
-  "Räkna inte med det",
-  "Mitt svar är nej",
-  "Mina källor säger nej",
-  "Utsikterna är inte så goda",
-  "Mycket osannolikt",
+  "It is certain",
+  "It is decidedly so",
+  "Without a doubt",
+  "Yes, definitely",
+  "You may rely on it",
+  "As I see it, yes",
+  "Most likely",
+  "Outlook good",
+  "Yes",
+  "Signs point to yes",
+  "Reply hazy, try again",
+  "Ask again later",
+  "Better not tell you now",
+  "Cannot predict now",
+  "Concentrate and ask again",
+  "Don't count on it",
+  "My reply is no",
+  "My sources say no",
+  "Outlook not so good",
+  "Very doubtful",
 ];
 
 const experience = document.querySelector(".experience");
 const ball = document.querySelector("#ball");
 const gestureHint = document.querySelector("#gesture-hint");
+const motionDialog = document.querySelector("#motion-dialog");
+const motionDialogOk = document.querySelector("#motion-dialog-ok");
 const answerText = document.querySelector("#answer-text");
 const announcement = document.querySelector("#announcement");
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -330,3 +332,24 @@ ball.addEventListener("click", requestMotionIfNeeded);
 if (motionSecureContext && motionSupported && !motionNeedsPermission) {
   listenForMotion();
 }
+
+experience.inert = true;
+motionDialog.hidden = false;
+motionDialogOk.focus();
+
+motionDialog.addEventListener("keydown", event => {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+  } else if (event.key === "Tab") {
+    event.preventDefault();
+    motionDialogOk.focus();
+  }
+});
+
+motionDialogOk.addEventListener("click", () => {
+  requestMotionIfNeeded();
+  motionDialog.hidden = true;
+  experience.inert = false;
+  ball.focus();
+});
