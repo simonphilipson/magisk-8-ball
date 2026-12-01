@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#050406" />
+    <meta name="description" content="Ask a question. Shake the Magic 8 Ball. See what rises to the surface." />
+    <title>Magic 8 Ball</title>
+    <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./styles.css" />
+    <script type="module" src="./script.js"></script>
+  </head>
+  <body>
+    <main class="experience" data-phase="idle">
+      <div class="scene-wrap">
+        <div
+          class="scene"
+          id="ball"
+          role="button"
+          tabindex="0"
+          aria-label="Magic 8 Ball. Shake for an answer."
+          aria-describedby="gesture-hint"
+        >
+          <canvas class="orb-canvas" id="orb-canvas" aria-hidden="true"></canvas>
+          <div class="window" aria-hidden="true">
+            <div class="window-glass"></div>
+            <div class="triangle">
+              <div class="triangle-glow"></div>
+              <div class="triangle-liquid"></div>
+              <div class="triangle-sheen"></div>
+              <div class="answer-mask">
+                <span class="answer-text" id="answer-text">ASK &amp;<br />SHAKE</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="controls">
+        <p class="gesture-hint" id="gesture-hint">Drag to tilt · swipe back and forth to shake</p>
+        <button class="shake-button" id="shake-button" type="button">
+          <span class="button-star" aria-hidden="true">✦</span>
+          <span>SHAKE THE BALL</span>
+          <span class="button-star" aria-hidden="true">✦</span>
+        </button>
+      </div>
+
+      <header class="masthead">
+        <p class="eyebrow">A LITTLE MOMENT OF MYSTERY</p>
+        <h1>MAGIC <span>8</span> BALL</h1>
+        <p class="invitation">Hold a question in your mind.</p>
+      </header>
+
+      <p class="sr-only" id="announcement" role="status" aria-live="polite"></p>
+    </main>
+  </body>
+</html>
