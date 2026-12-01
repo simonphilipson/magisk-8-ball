@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="en">
+<html lang="sv">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#050406" />
-    <meta name="description" content="Ask a question. Shake the Magic 8 Ball. See what rises to the surface." />
-    <title>Magic 8 Ball</title>
+    <meta name="description" content="Tänk på en fråga. Skaka den magiska åttabollen och se svaret stiga fram." />
+    <title>Magiska 8-bollen</title>
     <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="./styles.css" />
     <script type="module" src="./script.js"></script>
@@ -18,7 +18,7 @@
           id="ball"
           role="button"
           tabindex="0"
-          aria-label="Magic 8 Ball. Move your phone to shake, or drag the ball back and forth."
+          aria-label="Magiska 8-bollen. Skaka telefonen eller dra bollen fram och tillbaka."
           aria-describedby="gesture-hint"
         >
           <canvas class="orb-canvas" id="orb-canvas" aria-hidden="true"></canvas>
@@ -29,7 +29,7 @@
               <div class="triangle-liquid"></div>
               <div class="triangle-sheen"></div>
               <div class="answer-mask">
-                <span class="answer-text" id="answer-text">ASK &amp;<br />SHAKE</span>
+                <span class="answer-text" id="answer-text">FRÅGA<br />OCH SKAKA</span>
               </div>
             </div>
           </div>
@@ -37,11 +37,11 @@
       </div>
 
       <div class="controls">
-        <p class="gesture-hint" id="gesture-hint">Tap the ball to enable phone motion, then shake</p>
+        <p class="gesture-hint" id="gesture-hint">Tryck på bollen för att tillåta rörelsesensorer</p>
       </div>
 
       <header class="masthead">
-        <p class="invitation">Hold a question in your mind.</p>
+        <p class="invitation">Tänk på en fråga.</p>
       </header>
 
       <p class="sr-only" id="announcement" role="status" aria-live="polite"></p>

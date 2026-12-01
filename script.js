@@ -1,26 +1,26 @@
 import { createOrb3D } from "./orb3d.js";
 
 const answers = [
-  "It is certain",
-  "It is decidedly so",
-  "Without a doubt",
-  "Yes, definitely",
-  "You may rely on it",
-  "As I see it, yes",
-  "Most likely",
-  "Outlook good",
-  "Yes",
-  "Signs point to yes",
-  "Reply hazy, try again",
-  "Ask again later",
-  "Better not tell you now",
-  "Cannot predict now",
-  "Concentrate and ask again",
-  "Don't count on it",
-  "My reply is no",
-  "My sources say no",
-  "Outlook not so good",
-  "Very doubtful",
+  "Det är säkert",
+  "Det är definitivt så",
+  "Utan tvekan",
+  "Ja, definitivt",
+  "Du kan lita på det",
+  "Som jag ser det: ja",
+  "Mest troligt",
+  "Utsikterna är goda",
+  "Ja",
+  "Tecknen pekar på ja",
+  "Svaret är oklart, försök igen",
+  "Fråga igen senare",
+  "Bäst att inte säga det nu",
+  "Kan inte förutsäga det nu",
+  "Koncentrera dig och fråga igen",
+  "Räkna inte med det",
+  "Mitt svar är nej",
+  "Mina källor säger nej",
+  "Utsikterna är inte så goda",
+  "Mycket osannolikt",
 ];
 
 const experience = document.querySelector(".experience");
@@ -49,7 +49,9 @@ let drag = null;
 let gesture = null;
 let lastPointerActivity = -Infinity;
 const motionSupported = "DeviceMotionEvent" in window;
-const motionNeedsPermission = motionSupported && typeof DeviceMotionEvent.requestPermission === "function";
+const motionSecureContext = window.isSecureContext;
+const motionNeedsPermission = motionSecureContext && motionSupported &&
+  typeof window.DeviceMotionEvent.requestPermission === "function";
 
 const GESTURE_GAP = 850;
 const GESTURE_WINDOW = 2800;
@@ -57,15 +59,21 @@ const GESTURE_WINDOW = 2800;
 function updateGestureHint(state = "initial") {
   if (!gestureHint) return;
   if (state === "enabled") {
-    gestureHint.textContent = "Phone motion enabled · shake to ask again";
+    gestureHint.textContent = "Rörelsesensorer aktiverade · skaka för ett nytt svar";
+  } else if (state === "insecure") {
+    gestureHint.textContent = "Rörelsesensorer kräver HTTPS · dra bollen för att skaka";
+  } else if (state === "denied") {
+    gestureHint.textContent = "Rörelseåtkomst nekades · tillåt den i Safari-inställningarna eller dra bollen";
   } else if (state === "unavailable") {
-    gestureHint.textContent = "Motion unavailable · drag back and forth to shake";
+    gestureHint.textContent = "Rörelsesensorer saknas · dra bollen fram och tillbaka för att skaka";
+  } else if (!motionSecureContext) {
+    gestureHint.textContent = "Rörelsesensorer kräver HTTPS · dra bollen för att skaka";
+  } else if (!motionSupported) {
+    gestureHint.textContent = "Dra bollen fram och tillbaka för att skaka";
   } else if (motionNeedsPermission) {
-    gestureHint.textContent = "Tap the ball to enable phone motion, then shake";
-  } else if (motionSupported) {
-    gestureHint.textContent = "Shake your phone · drag back and forth to shake";
+    gestureHint.textContent = "Tryck på bollen för att tillåta rörelsesensorer";
   } else {
-    gestureHint.textContent = "Drag the ball back and forth to shake";
+    gestureHint.textContent = "Skaka telefonen · dra bollen fram och tillbaka för att skaka";
   }
 }
 
@@ -144,7 +152,7 @@ function revealAnswer(manual = false) {
   ball.style.removeProperty("--drag-y");
   ball.style.removeProperty("--drag-rotate");
   answerText.textContent = "";
-  announcement.textContent = manual ? "The die is settling." : "The ball is shaking.";
+  announcement.textContent = manual ? "Tärningen stannar." : "Bollen skakas.";
   experience.dataset.phase = manual ? "settling" : "shaking";
   if (manual) orb?.manualShake(answer, reducedMotion.matches);
   else orb?.shake(answer, reducedMotion.matches);
@@ -163,7 +171,7 @@ function revealAnswer(manual = false) {
 
   schedule(() => {
     experience.dataset.phase = "ready";
-    announcement.textContent = `The Magic 8 Ball says: ${answer}.`;
+    announcement.textContent = `Magiska 8-bollen säger: ${answer}.`;
     isRevealing = false;
   }, manual ? 2600 : 3120, 350);
 }
@@ -220,27 +228,35 @@ function listenForMotion() {
 }
 
 function requestMotionIfNeeded() {
-  if (!("DeviceMotionEvent" in window)) return;
-  if (typeof DeviceMotionEvent.requestPermission !== "function") {
+  if (!motionSecureContext) {
+    updateGestureHint("insecure");
+    return;
+  }
+  if (!motionSupported) {
+    updateGestureHint("unavailable");
+    return;
+  }
+  if (!motionNeedsPermission) {
     listenForMotion();
+    updateGestureHint("enabled");
     return;
   }
   if (motionPermissionRequested) return;
   motionPermissionRequested = true;
 
   // iOS requires this request directly inside a user gesture.
-  DeviceMotionEvent.requestPermission()
+  window.DeviceMotionEvent.requestPermission()
     .then(permission => {
       if (permission === "granted") {
         listenForMotion();
         updateGestureHint("enabled");
       } else {
-        updateGestureHint("unavailable");
+        updateGestureHint("denied");
       }
     })
     .catch(() => {
       motionPermissionRequested = false;
-      updateGestureHint("unavailable");
+      updateGestureHint("denied");
     });
 }
 
@@ -254,7 +270,6 @@ ball.addEventListener("keydown", event => {
 
 ball.addEventListener("pointerdown", event => {
   if (isRevealing || drag || !event.isPrimary || event.button !== 0) return;
-  requestMotionIfNeeded();
   const now = performance.now();
   startGesture(now);
   lastPointerActivity = now;
@@ -310,7 +325,8 @@ function endDrag(event) {
 ball.addEventListener("pointerup", endDrag);
 ball.addEventListener("pointercancel", endDrag);
 ball.addEventListener("lostpointercapture", endDrag);
+ball.addEventListener("click", requestMotionIfNeeded);
 
-if (motionSupported && !motionNeedsPermission) {
+if (motionSecureContext && motionSupported && !motionNeedsPermission) {
   listenForMotion();
 }

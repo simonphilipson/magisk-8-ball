@@ -31,32 +31,58 @@ function makeFaceTexture(label) {
 
   function write(answer) {
     context.clearRect(0, 0, 384, 384);
-    const words = answer.toUpperCase().split(/\s+/);
-    let fontSize = answer.length > 22 ? 29 : 35;
-    let lines = [];
+    const words = answer.toLocaleUpperCase("sv-SE").split(/\s+/);
+    const triangle = { left: 36, right: 348, top: 28, bottom: 354 };
+    const baseWidth = triangle.right - triangle.left;
+    const widthAt = y => Math.max(0, baseWidth * (triangle.bottom - y) / (triangle.bottom - triangle.top) - 18);
+    let layout = null;
 
-    while (fontSize >= 26) {
+    for (let fontSize = answer.length > 22 ? 32 : 36; fontSize >= 18; fontSize -= 1) {
       context.font = `700 ${fontSize}px Arial, sans-serif`;
-      lines = [];
+      const lines = [];
       for (const word of words) {
         const current = lines[lines.length - 1];
         const candidate = current ? `${current} ${word}` : word;
-        if (current && context.measureText(candidate).width > 260) lines.push(word);
+        if (current && context.measureText(candidate).width > 210) lines.push(word);
         else if (current) lines[lines.length - 1] = candidate;
         else lines.push(word);
       }
-      if (lines.length <= 3) break;
-      fontSize -= 2;
+      const lineHeight = fontSize * 1.08;
+      const firstLine = 192 - (lines.length - 1) * lineHeight / 2;
+      const fits = lines.length <= 5 && lines.every((line, index) => {
+        const y = firstLine + index * lineHeight;
+        return context.measureText(line).width <= widthAt(y);
+      });
+      if (fits) {
+        layout = { fontSize, lines, lineHeight, firstLine };
+        break;
+      }
     }
 
-    const lineHeight = fontSize * 1.1;
-    const firstLine = 190 - (lines.length - 1) * lineHeight / 2;
+    const { fontSize, lines, lineHeight, firstLine } = layout || {
+      fontSize: 18,
+      lines: [answer.toLocaleUpperCase("sv-SE")],
+      lineHeight: 20,
+      firstLine: 192,
+    };
+    context.save();
+    context.beginPath();
+    context.moveTo(triangle.left, triangle.top);
+    context.lineTo(triangle.right, triangle.top);
+    context.lineTo(192, triangle.bottom);
+    context.closePath();
+    context.clip();
+    context.font = `700 ${fontSize}px Arial, sans-serif`;
     context.textAlign = "center";
     context.textBaseline = "middle";
     context.fillStyle = "#f5f7ff";
     context.shadowColor = "rgba(178, 208, 255, .95)";
     context.shadowBlur = 8;
-    lines.forEach((line, index) => context.fillText(line, 192, firstLine + index * lineHeight, 265));
+    lines.forEach((line, index) => {
+      const y = firstLine + index * lineHeight;
+      context.fillText(line, 192, y, widthAt(y));
+    });
+    context.restore();
     texture.needsUpdate = true;
   }
 
@@ -220,7 +246,7 @@ export function createOrb3D(canvas, answers) {
   ball.add(die);
 
   // A real Magic 8 Ball has one response on each face of an icosahedron.
-  const dieGeometry = new THREE.IcosahedronGeometry(1.45, 0);
+  const dieGeometry = new THREE.IcosahedronGeometry(1.55, 0);
   const dieMaterial = new THREE.MeshPhysicalMaterial({
     color: 0x020817,
     emissive: 0x06125d,
@@ -255,8 +281,6 @@ export function createOrb3D(canvas, answers) {
   const faceTextures = [];
   const labelMaterials = [];
   const brightFaces = [];
-  const textGeometry = new THREE.PlaneGeometry(1.65, 1.65);
-
   for (let index = 0; index < 20; index += 1) {
     const a = new THREE.Vector3().fromBufferAttribute(positions, index * 3);
     const b = new THREE.Vector3().fromBufferAttribute(positions, index * 3 + 1);
@@ -284,7 +308,7 @@ export function createOrb3D(canvas, answers) {
     brightFacet.visible = index === 0;
     brightFaces.push(brightFacet);
     die.add(brightFacet);
-    const faceTexture = makeFaceTexture(index === 0 ? "Ask & shake" : answers[index]);
+    const faceTexture = makeFaceTexture(index === 0 ? "Fråga och skaka" : answers[index]);
     faceTextures.push(faceTexture);
     const material = new THREE.MeshBasicMaterial({
       map: faceTexture.texture,
@@ -294,9 +318,32 @@ export function createOrb3D(canvas, answers) {
       side: THREE.DoubleSide,
     });
     labelMaterials.push(material);
-    const label = new THREE.Mesh(textGeometry, material);
-    label.position.copy(centroid).addScaledVector(normal, .035);
-    label.quaternion.copy(basis);
+    const faceCoords = [a, b, c].map(vertex => {
+      const relative = vertex.clone().sub(centroid);
+      return { x: relative.dot(xAxis), y: relative.dot(yAxis) };
+    });
+    const minX = Math.min(...faceCoords.map(point => point.x));
+    const maxX = Math.max(...faceCoords.map(point => point.x));
+    const minY = Math.min(...faceCoords.map(point => point.y));
+    const maxY = Math.max(...faceCoords.map(point => point.y));
+    const labelVertices = [a, b, c].map(vertex =>
+      centroid.clone()
+        .addScaledVector(vertex.clone().sub(centroid), .9)
+        .addScaledVector(normal, .035)
+    );
+    const labelGeometry = new THREE.BufferGeometry();
+    labelGeometry.setAttribute("position", new THREE.Float32BufferAttribute(
+      labelVertices.flatMap(vertex => vertex.toArray()), 3,
+    ));
+    labelGeometry.setAttribute("uv", new THREE.Float32BufferAttribute(
+      faceCoords.flatMap(point => [
+        (point.x - minX) / (maxX - minX),
+        (point.y - minY) / (maxY - minY),
+      ]), 2,
+    ));
+    labelGeometry.setIndex([0, 1, 2]);
+    labelGeometry.computeVertexNormals();
+    const label = new THREE.Mesh(labelGeometry, material);
     die.add(label);
     faces.push({
       centroid,
