@@ -1,4 +1,5 @@
 import { createOrb3D } from "./orb3d.js";
+import { createMotionReader, createShakeGesture } from "./motion.js";
 
 const answers = [
   "It is certain",
@@ -43,12 +44,12 @@ try {
 let isRevealing = false;
 let lastAnswer = "";
 let motionListening = false;
-let lastMotion = null;
-let lastMotionTrigger = -Infinity;
+let phoneShaking = false;
 let motionPermissionRequested = false;
 let drag = null;
 let gesture = null;
 let lastPointerActivity = -Infinity;
+let fallbackMotionTimer = null;
 const motionSupported = "DeviceMotionEvent" in window;
 const motionSecureContext = window.isSecureContext;
 const motionNeedsPermission = motionSecureContext && motionSupported &&
@@ -56,6 +57,24 @@ const motionNeedsPermission = motionSecureContext && motionSupported &&
 
 const GESTURE_GAP = 850;
 const GESTURE_WINDOW = 2800;
+const readMotion = createMotionReader();
+const phoneGesture = createShakeGesture({
+  onStart() {
+    phoneShaking = true;
+    gesture = null;
+    answerText.textContent = "";
+    experience.dataset.phase = "shaking";
+    announcement.textContent = "Bollen skakas.";
+    orb?.beginMotion();
+  },
+  onEnd() {
+    phoneShaking = false;
+    revealAnswer();
+  },
+});
+
+// Some browsers stop sending sensor events once the phone is still.
+window.setInterval(() => phoneGesture.tick(performance.now()), 80);
 
 function announceMotionStatus(state) {
   const messages = {
@@ -125,14 +144,13 @@ function schedule(callback, normalDelay, reducedDelay) {
   window.setTimeout(callback, reducedMotion.matches ? reducedDelay : normalDelay);
 }
 
-function revealAnswer(manual = false) {
+function revealAnswer() {
   if (isRevealing) return;
 
   isRevealing = true;
   gesture = null;
   drag = null;
-  lastMotion = null;
-  lastMotionTrigger = performance.now();
+  phoneGesture.setBusy(true, performance.now());
   const answer = chooseAnswer();
   ball.classList.remove("dragging");
   orb?.release();
@@ -140,73 +158,44 @@ function revealAnswer(manual = false) {
   ball.style.removeProperty("--drag-y");
   ball.style.removeProperty("--drag-rotate");
   answerText.textContent = "";
-  announcement.textContent = manual ? "Tärningen stannar." : "Bollen skakas.";
-  experience.dataset.phase = manual ? "settling" : "shaking";
-  if (manual) orb?.manualShake(answer, reducedMotion.matches);
-  else orb?.shake(answer, reducedMotion.matches);
-
-  if (!manual) {
-    schedule(() => {
-      experience.dataset.phase = "settling";
-    }, 720, 80);
-  }
+  announcement.textContent = "Tärningen stannar.";
+  experience.dataset.phase = "settling";
+  orb?.settle(answer, reducedMotion.matches);
 
   schedule(() => {
     answerText.textContent = answer;
     answerText.classList.toggle("long", answer.length > 19);
     experience.dataset.phase = "revealing";
-  }, manual ? 550 : 1220, 160);
+  }, 450, 160);
 
   schedule(() => {
     experience.dataset.phase = "ready";
     announcement.textContent = `Magiska 8-bollen säger: ${answer}.`;
     isRevealing = false;
-  }, manual ? 2600 : 3120, 350);
-}
-
-function shake() {
-  revealAnswer(false);
+    phoneGesture.setBusy(false, performance.now());
+  }, 2600, 350);
 }
 
 function onDeviceMotion(event) {
-  if (isRevealing) return;
-  const withGravity = event.accelerationIncludingGravity;
-  const hasGravityVector = withGravity && [withGravity.x, withGravity.y, withGravity.z].some(value => value != null);
-  const vector = hasGravityVector ? withGravity : event.acceleration;
-  const hasAcceleration = vector && [vector.x, vector.y, vector.z].some(value => value != null);
-  const rotation = event.rotationRate;
-  const angularSpeed = rotation
-    ? Math.hypot(rotation.alpha || 0, rotation.beta || 0, rotation.gamma || 0)
-    : 0;
-  if (!hasAcceleration && !rotation) return;
-
-  const current = hasAcceleration ? {
-    x: vector.x || 0,
-    y: vector.y || 0,
-    z: vector.z || 0,
-  } : null;
-
+  if (!motionDialog.hidden || document.hidden) return;
   const now = performance.now();
-  if (drag || now - lastPointerActivity < 750) {
-    lastMotion = current;
-    return;
+  const sample = readMotion(event, now, window.screen.orientation?.angle ?? window.orientation ?? 0);
+  if (drag || now - lastPointerActivity < 750) return;
+  // Keep sampling through the reveal so continued movement cannot rearm it.
+  phoneGesture.sample(sample, now);
+  orb?.motion(sample);
+  if (!orb) {
+    const scale = reducedMotion.matches ? .15 : 1;
+    ball.style.setProperty("--drag-x", `${Math.max(-18, Math.min(18, sample.acceleration.x * 1.2)) * scale}px`);
+    ball.style.setProperty("--drag-y", `${Math.max(-14, Math.min(14, -sample.acceleration.y)) * scale}px`);
+    ball.style.setProperty("--drag-rotate", `${Math.max(-3, Math.min(3, sample.rotation.z * .012)) * scale}deg`);
+    window.clearTimeout(fallbackMotionTimer);
+    fallbackMotionTimer = window.setTimeout(() => {
+      ball.style.removeProperty("--drag-x");
+      ball.style.removeProperty("--drag-y");
+      ball.style.removeProperty("--drag-rotate");
+    }, 150);
   }
-
-  let accelerationDelta = 0;
-  if (current && lastMotion) {
-    accelerationDelta = Math.hypot(
-      current.x - lastMotion.x,
-      current.y - lastMotion.y,
-      current.z - lastMotion.z,
-    );
-  }
-
-  if ((accelerationDelta > 15 || angularSpeed > 220) && now - lastMotionTrigger > 3000) {
-    lastMotionTrigger = now;
-    shake();
-  }
-
-  lastMotion = current;
 }
 
 function listenForMotion() {
@@ -252,15 +241,16 @@ ball.addEventListener("keydown", event => {
   if (event.key === "Enter" || event.key === " ") {
     event.preventDefault();
     requestMotionIfNeeded();
-    shake();
+    if (!phoneShaking) revealAnswer();
   }
 });
 
 ball.addEventListener("pointerdown", event => {
-  if (isRevealing || drag || !event.isPrimary || event.button !== 0) return;
+  if (isRevealing || phoneShaking || drag || !event.isPrimary || event.button !== 0) return;
   const now = performance.now();
   startGesture(now);
   lastPointerActivity = now;
+  phoneGesture.setBusy(true, now);
   drag = {
     id: event.pointerId,
     x: event.clientX,
@@ -306,8 +296,11 @@ function endDrag(event) {
   ball.style.removeProperty("--drag-x");
   ball.style.removeProperty("--drag-y");
   ball.style.removeProperty("--drag-rotate");
-  if (intentionalShake) revealAnswer(true);
-  else if (event.type === "pointercancel") gesture = null;
+  if (intentionalShake) revealAnswer();
+  else {
+    phoneGesture.setBusy(false, now);
+    if (event.type === "pointercancel") gesture = null;
+  }
 }
 
 ball.addEventListener("pointerup", endDrag);

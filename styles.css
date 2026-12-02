@@ -257,15 +257,11 @@ button { font: inherit; }
 
 .answer-text.long { font-size: clamp(12px, 3.25cqw, 19px); }
 
-[data-phase="shaking"] .scene { animation: shake 690ms cubic-bezier(.38, .02, .63, .98) both; }
-[data-phase="settling"] .scene { animation: settle 570ms cubic-bezier(.16, .7, .2, 1) both; }
 [data-phase="shaking"] .triangle { opacity: .55; transform: translate(-50%, -50%) scale(.88) rotate(-4deg); }
 [data-phase="settling"] .triangle { opacity: .82; transform: translate(-50%, -50%) scale(.95) rotate(1deg); }
 [data-phase="shaking"] .answer-text,
 [data-phase="settling"] .answer-text { opacity: 0; }
 [data-phase="revealing"] .answer-text { animation: answer-rise 1250ms cubic-bezier(.16, .72, .19, 1) both; }
-.has-3d[data-phase="shaking"] .scene,
-.has-3d[data-phase="settling"] .scene { animation: none; }
 
 .motion-dialog {
   position: fixed;
@@ -332,22 +328,6 @@ button { font: inherit; }
 .motion-dialog-ok:focus-visible {
   outline: 2px solid #d5ddff;
   outline-offset: 4px;
-}
-
-@keyframes shake {
-  0%, 100% { transform: translate(-50%, -50%) rotate(0); }
-  12% { transform: translate(calc(-50% - 13px), calc(-50% + 5px)) rotate(-5deg); }
-  25% { transform: translate(calc(-50% + 12px), calc(-50% - 6px)) rotate(4deg); }
-  39% { transform: translate(calc(-50% - 10px), calc(-50% + 6px)) rotate(-3deg); }
-  54% { transform: translate(calc(-50% + 8px), calc(-50% - 4px)) rotate(2.5deg); }
-  70% { transform: translate(calc(-50% - 5px), calc(-50% + 3px)) rotate(-1.5deg); }
-  85% { transform: translate(calc(-50% + 3px), calc(-50% - 2px)) rotate(.7deg); }
-}
-
-@keyframes settle {
-  0% { transform: translate(calc(-50% + 3px), calc(-50% - 2px)) rotate(.7deg); }
-  47% { transform: translate(calc(-50% - 2px), calc(-50% + 1px)) rotate(-.35deg); }
-  100% { transform: translate(-50%, -50%) rotate(0); }
 }
 
 @keyframes answer-rise {

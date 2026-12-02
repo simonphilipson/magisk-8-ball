@@ -160,6 +160,27 @@ export function createOrb3D(canvas, answers) {
   const ball = new THREE.Group();
   scene.add(ball);
 
+  const chamberInverse = { value: new THREE.Matrix4() };
+  function absorbInLiquid(material, fadeAlpha = false) {
+    material.onBeforeCompile = shader => {
+      shader.uniforms.uChamberInverse = chamberInverse;
+      shader.vertexShader = `uniform mat4 uChamberInverse; varying float vLiquidDepth;\n${shader.vertexShader}`;
+      shader.vertexShader = shader.vertexShader.replace("#include <project_vertex>", `
+        #include <project_vertex>
+        vec3 chamberPosition = (uChamberInverse * modelMatrix * vec4(transformed, 1.0)).xyz;
+        vLiquidDepth = max(0.0, 2.06 - chamberPosition.z);
+      `);
+      shader.fragmentShader = `varying float vLiquidDepth;\n${shader.fragmentShader}`;
+      shader.fragmentShader = shader.fragmentShader.replace("#include <tonemapping_fragment>", `
+        float liquidTransmission = exp(-max(0.0, vLiquidDepth) * 7.5);
+        ${fadeAlpha ? "gl_FragColor.a *= liquidTransmission;" : "gl_FragColor.rgb = mix(vec3(0.001, 0.003, 0.012), gl_FragColor.rgb, liquidTransmission);"}
+        #include <tonemapping_fragment>
+      `);
+    };
+    material.customProgramCacheKey = () => `liquid-depth-${fadeAlpha}`;
+    return material;
+  }
+
   // The missing polar cap is the actual opening for the recessed answer well.
   const radius = 2.5;
   const capAngle = .49;
@@ -235,8 +256,8 @@ export function createOrb3D(canvas, answers) {
           float edge = smoothstep(0.18, 1.0, r);
           float drift = sin(p.x * 8.0 + p.y * 5.0 + uTime * 0.7) *
                         sin(p.y * 9.0 - p.x * 4.0 - uTime * 0.55);
-          vec3 color = mix(vec3(0.008, 0.023, 0.092), vec3(0.002, 0.006, 0.025), edge);
-          color += vec3(0.004, 0.01, 0.045) * drift * (0.25 + uAgitation * 0.75);
+          vec3 color = mix(vec3(0.004, 0.012, 0.045), vec3(0.001, 0.003, 0.013), edge);
+          color += vec3(0.002, 0.005, 0.02) * drift * (0.25 + uAgitation * 0.75);
           gl_FragColor = vec4(color, 1.0);
         }
       `,
@@ -282,6 +303,7 @@ export function createOrb3D(canvas, answers) {
     roughness: .4,
     flatShading: true,
   });
+  absorbInLiquid(dieMaterial);
   const dieMesh = new THREE.Mesh(dieGeometry, dieMaterial);
   die.add(dieMesh);
 
@@ -297,10 +319,11 @@ export function createOrb3D(canvas, answers) {
     envMapIntensity: .12,
     side: THREE.DoubleSide,
   });
+  absorbInLiquid(brightFaceMaterial);
 
   const dieEdges = new THREE.LineSegments(
     new THREE.EdgesGeometry(dieGeometry, 28),
-    new THREE.LineBasicMaterial({ color: 0x102d9c, transparent: true, opacity: .02 }),
+    absorbInLiquid(new THREE.LineBasicMaterial({ color: 0x102d9c, transparent: true, opacity: .008 }), true),
   );
   die.add(dieEdges);
 
@@ -345,6 +368,7 @@ export function createOrb3D(canvas, answers) {
       depthWrite: false,
       side: THREE.DoubleSide,
     });
+    absorbInLiquid(material, true);
     labelMaterials.push(material);
     const faceCoords = [a, b, c].map(vertex => {
       const relative = vertex.clone().sub(centroid);
@@ -389,6 +413,7 @@ export function createOrb3D(canvas, answers) {
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
   });
+  absorbInLiquid(glowMaterial, true);
   const glow = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 2.1), glowMaterial);
   die.add(glow);
 
@@ -432,9 +457,9 @@ export function createOrb3D(canvas, answers) {
           float drift = sin(p.x * 7.0 + p.y * 5.0 + uTime * 0.9) *
                         sin(p.y * 8.0 - p.x * 3.0 - uTime * 0.7);
           float edge = smoothstep(0.30, 0.96, r);
-          float haze = drift * (0.012 + uAgitation * 0.045);
-          float alpha = clamp(0.17 + edge * 0.76 + haze, 0.12, 0.96);
-          vec3 color = mix(vec3(0.012, 0.036, 0.14), vec3(0.002, 0.008, 0.032), edge);
+          float haze = drift * (0.02 + uAgitation * 0.065);
+          float alpha = clamp(0.28 + edge * 0.70 + haze + uAgitation * 0.08, 0.23, 0.98);
+          vec3 color = mix(vec3(0.006, 0.018, 0.075), vec3(0.001, 0.004, 0.018), edge);
           gl_FragColor = vec4(color, alpha);
         }
       `,
@@ -483,7 +508,14 @@ export function createOrb3D(canvas, answers) {
   let dragVelocityX = 0;
   let dragVelocityY = 0;
   let dragging = false;
-  let shakeState = null;
+  let settleState = null;
+  let motionAgitating = false;
+  let motionUntil = 0;
+  let motionTargetX = 0;
+  let motionTargetY = 0;
+  let motionTargetRoll = 0;
+  let motionRoll = 0;
+  let rollVelocity = 0;
   let manualEnergy = 0;
   const manualRotation = die.quaternion.clone();
   let frame = 0;
@@ -495,29 +527,27 @@ export function createOrb3D(canvas, answers) {
   const coarsePointer = window.matchMedia("(pointer: coarse)");
   const startTime = performance.now();
   const spin = new THREE.Quaternion();
-  const tilt = new THREE.Quaternion();
   const restRotation = new THREE.Quaternion();
   const euler = new THREE.Euler();
   const sunkY = -.9;
   const sunkZ = -.25;
   const glassContactZ = .86;
 
-  function setLabelOpacity(opacity, otherFaces = .018) {
+  function setLabelOpacity(opacity, otherFaces = .003) {
     labelMaterials.forEach((material, index) => {
       material.opacity = opacity * (index === selectedFace ? 1 : otherFaces);
     });
   }
 
   function faceAtRest() {
-    tilt.identity();
-    restRotation.copy(faces[selectedFace].frontRotation).multiply(tilt);
-    if (!dragging) {
+    restRotation.copy(faces[selectedFace].frontRotation);
+    if (!dragging && !motionAgitating) {
       manualRotation.slerp(restRotation, Math.min(1, .16 + (1 - manualEnergy) * .08));
     }
     die.quaternion.copy(manualRotation);
   }
 
-  function startShake(answerText, reduced, manual) {
+  function settle(answerText, reduced) {
     const nextFace = answers.indexOf(answerText);
     if (nextFace < 0) throw new Error(`Unknown 8 Ball answer: ${answerText}`);
     if (introFace) {
@@ -529,15 +559,13 @@ export function createOrb3D(canvas, answers) {
     selectedFace = nextFace;
     illuminateFace(nextFace);
     const target = faces[nextFace].frontRotation.clone();
-    const tumble = (manual ? from : target).clone().multiply(
-      new THREE.Quaternion().setFromEuler(new THREE.Euler(.95, -.72, .62)),
-    );
     setLabelOpacity(0);
-    manualRotation.copy(target);
+    manualRotation.copy(from);
     manualEnergy = 0;
     dragTargetX = dragTargetY = 0;
     dragging = false;
-    shakeState = { start: performance.now(), reduced, manual, from, fromPosition, tumble, target };
+    motionAgitating = false;
+    settleState = { start: performance.now(), reduced, from, fromPosition, target };
   }
 
   function resize() {
@@ -565,29 +593,29 @@ export function createOrb3D(canvas, answers) {
     const dt = Math.min((now - lastPhysicsTime) / 1000, .05);
     lastPhysicsTime = now;
     const time = (now - startTime) / 1000;
-    fluidBody.material.uniforms.uTime.value = reducedMotion.matches && !shakeState && !dragging ? 0 : time;
-    fluidVeil.material.uniforms.uTime.value = reducedMotion.matches && !shakeState && !dragging ? 0 : time;
+    fluidBody.material.uniforms.uTime.value = reducedMotion.matches && !settleState && !dragging ? 0 : time;
+    fluidVeil.material.uniforms.uTime.value = reducedMotion.matches && !settleState && !dragging ? 0 : time;
     if (!dragging) {
-      const stiffness = 36;
-      const damping = 7.5;
+      const sensorActive = now < motionUntil;
+      dragTargetX = sensorActive ? motionTargetX : 0;
+      dragTargetY = sensorActive ? motionTargetY : 0;
+      const stiffness = sensorActive ? 150 : 36;
+      const damping = sensorActive ? 14 : 7.5;
       dragVelocityX = (dragVelocityX + (dragTargetX - dragX) * stiffness * dt) * Math.exp(-damping * dt);
       dragVelocityY = (dragVelocityY + (dragTargetY - dragY) * stiffness * dt) * Math.exp(-damping * dt);
       dragX = clamp(dragX + dragVelocityX * dt, -.48, .48);
       dragY = clamp(dragY + dragVelocityY * dt, -.52, .52);
+      const targetRoll = sensorActive ? motionTargetRoll : 0;
+      rollVelocity = (rollVelocity + (targetRoll - motionRoll) * stiffness * dt) * Math.exp(-damping * dt);
+      motionRoll = clamp(motionRoll + rollVelocity * dt, -.25, .25);
     }
-    let wobbleX = 0;
-    let wobbleY = 0;
-    let wobbleZ = 0;
-    let shakeOffsetX = 0;
-    let shakeOffsetY = 0;
     let agitation = 0;
 
-    if (shakeState) {
-      const { start, reduced, manual, from, fromPosition, tumble, target } = shakeState;
+    if (settleState) {
+      const { start, reduced, from, fromPosition, target } = settleState;
       const elapsed = (now - start) / 1000;
-      const shakeEnd = reduced ? .08 : manual ? .32 : .72;
-      const riseStart = reduced ? .16 : manual ? .55 : 1.22;
-      const riseEnd = reduced ? .3 : manual ? 2.3 : 2.82;
+      const riseStart = reduced ? .16 : .45;
+      const riseEnd = reduced ? .3 : 2.3;
 
       if (reduced) {
         const waiting = elapsed < .16;
@@ -596,80 +624,63 @@ export function createOrb3D(canvas, answers) {
         setLabelOpacity(waiting ? 0 : 1);
         glowMaterial.opacity = waiting ? .27 : .72;
         agitation = 0;
-        if (elapsed > .34) shakeState = null;
-      } else if (elapsed < shakeEnd) {
-        const p = clamp(elapsed / shakeEnd, 0, 1);
-        const decay = 1 - p * .55;
-        if (!manual) {
-          wobbleX = Math.sin(elapsed * 47) * .17 * decay;
-          wobbleY = Math.sin(elapsed * 38 + 1.1) * .25 * decay;
-          wobbleZ = Math.sin(elapsed * 52) * .18 * decay;
-          shakeOffsetX = Math.sin(elapsed * 42) * .115 * decay;
-          shakeOffsetY = Math.sin(elapsed * 49 + .8) * .09 * decay;
+        if (elapsed > .34) {
+          manualRotation.copy(target);
+          settleState = null;
         }
-        const sink = smoothstep(0, 1, p);
-        die.position.set(
-          fromPosition.x * (1 - sink),
-          THREE.MathUtils.lerp(fromPosition.y, sunkY, sink),
-          THREE.MathUtils.lerp(fromPosition.z, sunkZ, sink),
-        );
-        euler.set(elapsed * (manual ? 5 : 8.5), elapsed * (manual ? 6.5 : 10.5), elapsed * (manual ? 4 : 6.2));
-        spin.setFromEuler(euler);
-        die.quaternion.copy(from).multiply(spin);
-        setLabelOpacity(0);
-        glowMaterial.opacity = .72 - p * .45;
-        agitation = 1;
       } else if (elapsed < riseStart) {
-        const p = smoothstep(shakeEnd, riseStart, elapsed);
-        if (!manual) {
-          wobbleX = Math.sin(elapsed * 18) * .04 * (1 - p);
-          wobbleY = Math.sin(elapsed * 15) * .07 * (1 - p);
-          shakeOffsetX = Math.sin(elapsed * 17) * .026 * (1 - p);
-          shakeOffsetY = Math.sin(elapsed * 19) * .018 * (1 - p);
-        }
-        die.position.set(0, sunkY, sunkZ);
-        die.quaternion.copy(tumble);
+        die.position.copy(fromPosition);
+        die.quaternion.copy(from);
         setLabelOpacity(0);
         glowMaterial.opacity = .27;
-        agitation = 1 - p * .4;
+        agitation = .6 * (1 - elapsed / riseStart);
       } else {
         const p = clamp((elapsed - riseStart) / (riseEnd - riseStart), 0, 1);
-        const buoyancy = smoothstep(0, 1, p) + Math.sin(Math.PI * p) * .025;
-        die.position.y = sunkY * (1 - buoyancy);
-        die.position.z = sunkZ + (glassContactZ - sunkZ) * buoyancy;
-        die.quaternion.copy(tumble).slerp(target, smoothstep(.08, .87, p));
+        const buoyancy = smoothstep(0, 1, p);
+        die.position.set(
+          fromPosition.x * (1 - buoyancy),
+          fromPosition.y * (1 - buoyancy),
+          THREE.MathUtils.lerp(fromPosition.z, glassContactZ, buoyancy),
+        );
+        die.quaternion.copy(from).slerp(target, smoothstep(.08, .95, p));
         setLabelOpacity(smoothstep(.42, .88, p));
         glowMaterial.opacity = .27 + .5 * smoothstep(.2, .9, p);
         brightFaceMaterial.emissiveIntensity = .2 + .18 * smoothstep(.25, 1, p);
         blueLight.intensity = .12 + .26 * smoothstep(.25, 1, p);
         agitation = Math.exp(-3 * p) * .55;
-        if (elapsed > riseEnd + .25) shakeState = null;
+        if (elapsed > riseEnd + .25) {
+          manualRotation.copy(target);
+          settleState = null;
+        }
       }
     } else {
-      if (!dragging) manualEnergy *= Math.exp(-3.8 * dt);
+      if (!dragging) manualEnergy *= Math.exp(-(motionAgitating ? 1.4 : 3.8) * dt);
+      if (motionAgitating) manualEnergy = Math.max(manualEnergy, reducedMotion.matches ? .15 : .55);
       die.position.x = -dragY * .28 * manualEnergy;
       die.position.y = -manualEnergy * .38;
-      die.position.z = glassContactZ - manualEnergy * .62;
+      die.position.z = glassContactZ - manualEnergy * 1.05;
       faceAtRest();
-      setLabelOpacity(1 - manualEnergy * .3, .018 + manualEnergy * .25);
+      setLabelOpacity(motionAgitating ? 0 : 1 - manualEnergy * .8);
       glowMaterial.opacity = (reducedMotion.matches ? .72 : .72 + Math.sin(time * 1.8) * .06) - manualEnergy * .35;
       brightFaceMaterial.emissiveIntensity = .38;
       blueLight.intensity = .38;
       agitation = manualEnergy * .9;
     }
 
-    ball.rotation.set(dragX + wobbleX, dragY + wobbleY, wobbleZ);
+    ball.rotation.set(dragX, dragY, motionRoll);
     const pixelsPerUnit = canvas.clientWidth / 5;
-    const shiftX = (dragY * .24 + shakeOffsetX) * pixelsPerUnit;
-    const shiftY = (-dragX * .2 + shakeOffsetY) * pixelsPerUnit;
-    const roll = (dragY * .18 + wobbleZ * .7) * 180 / Math.PI;
+    const shiftX = dragY * .24 * pixelsPerUnit;
+    const shiftY = -dragX * .2 * pixelsPerUnit;
+    const roll = (dragY * .18 + motionRoll * .7) * 180 / Math.PI;
     sceneElement.style.setProperty("--scene-shift-x", `${Math.abs(shiftX) < .02 ? 0 : shiftX.toFixed(2)}px`);
     sceneElement.style.setProperty("--scene-shift-y", `${Math.abs(shiftY) < .02 ? 0 : shiftY.toFixed(2)}px`);
     sceneElement.style.setProperty("--scene-roll", `${Math.abs(roll) < .02 ? 0 : roll.toFixed(2)}deg`);
-    dieMaterial.emissiveIntensity = .02 + agitation * .32;
-    dieEdges.material.opacity = .02 + agitation * .12;
+    dieMaterial.emissiveIntensity = .008 + agitation * .035;
+    dieEdges.material.opacity = .008 + agitation * .015;
     fluidBody.material.uniforms.uAgitation.value = agitation;
     fluidVeil.material.uniforms.uAgitation.value = agitation;
+    ball.updateMatrixWorld(true);
+    chamberInverse.value.copy(ball.matrixWorld).invert();
     renderer.render(scene, camera);
   }
 
@@ -678,11 +689,31 @@ export function createOrb3D(canvas, answers) {
   update();
 
   return {
-    shake(answerText, reduced = false) {
-      startShake(answerText, reduced, false);
+    settle(answerText, reduced = false) {
+      settle(answerText, reduced);
     },
-    manualShake(answerText, reduced = false) {
-      startShake(answerText, reduced, true);
+    beginMotion() {
+      motionAgitating = true;
+      manualRotation.copy(die.quaternion);
+    },
+    motion({ acceleration, rotation, dt }) {
+      const scale = reducedMotion.matches ? .18 : 1;
+      motionUntil = performance.now() + 150;
+      motionTargetX = clamp((-acceleration.y * .024 + rotation.x * .0009) * scale, -.43, .43);
+      motionTargetY = clamp((acceleration.x * .024 + rotation.y * .0009) * scale, -.48, .48);
+      motionTargetRoll = clamp((rotation.z * .0008 + acceleration.x * .006) * scale, -.22, .22);
+      if (settleState) return;
+      const force = Math.hypot(acceleration.x, acceleration.y, acceleration.z);
+      const angularSpeed = Math.hypot(rotation.x, rotation.y, rotation.z);
+      const engagement = smoothstep(2, 15, force + angularSpeed * .025);
+      euler.set(
+        clamp((rotation.x * .012 + acceleration.y * .07) * dt * scale, -.35, .35),
+        clamp((rotation.y * .012 - acceleration.x * .07) * dt * scale, -.35, .35),
+        clamp((rotation.z * .012 + acceleration.z * .05) * dt * scale, -.35, .35),
+      );
+      spin.setFromEuler(euler);
+      manualRotation.multiply(spin).normalize();
+      manualEnergy = Math.max(manualEnergy, engagement * scale);
     },
     drag(dx, dy, stepX = 0, stepY = 0, speed = 0) {
       const factor = reducedMotion.matches ? .0012 : .0038;
